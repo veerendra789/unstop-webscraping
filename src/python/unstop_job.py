@@ -1,0 +1,167 @@
+import requests
+import time
+import pandas as pd
+from datetime import datetime
+import os
+
+# Define headers for the request
+headers = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.6613.138 Safari/537.36",
+    "Accept-Language": "en-GB,en;q=0.8",
+    "Accept-Encoding": "gzip, deflate, br",
+    "Connection": "keep-alive",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "X-Requested-With": "XMLHttpRequest",
+}
+
+def days_in_month(date_str):
+    """
+    Helper function to get the number of days in the month of the given date.
+    
+    Args:
+        date_str (str): Date in 'YYYY-MM-DDTHH:MM:SS+HH:MM' format
+    
+    Returns:
+        int or str: Number of days in that month (28, 29, 30, 31) or 'N/A' if parsing fails
+    """
+    try:
+        date_obj = datetime.fromisoformat(date_str)
+    except ValueError:
+        print(f"Date format error: {date_str}")
+        return "N/A"
+    
+    if date_obj.month == 2:
+        is_leap = date_obj.year % 4 == 0 and (date_obj.year % 100 != 0 or date_obj.year % 400 == 0)
+        return 29 if is_leap else 28
+    
+    days_in_months = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    return days_in_months[date_obj.month - 1]
+
+
+def calculate_deadline(durations, text, start_date):
+    """
+    Calculate the actual number of days left for the application deadline.
+    """
+    try:
+        durations = int(durations)
+    except (ValueError, TypeError):
+        print(f"Invalid duration value: {durations}")
+        return "N/A"
+
+    if "day" in text.lower():
+        return durations
+    elif "month" in text.lower():
+        days_in_this_month = days_in_month(start_date)
+        if isinstance(days_in_this_month, int):
+            return durations * days_in_this_month
+    return "N/A"
+
+
+def extract_page(url, params):
+    """
+    Fetches data from the given URL with specified parameters.
+    """
+    try:
+        response = requests.get(url, headers=headers, params=params)
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.RequestException as e:
+        print(f"Request failed: {e}")
+        return None
+
+def scrape_jobs():
+    """
+    Scrapes job listings from Unstop for different job statuses.
+    """
+    base_url = "https://unstop.com/api/public/opportunity/search-result"
+    oppstatuses = ["open", "recent"]  # Only active opportunities
+    max_jobs_per_status = 10000
+    jobs_per_page = 30
+
+    all_jobs = []
+
+    for status in oppstatuses:
+        print(f"\nScraping jobs with oppstatus='{status}'")
+        search_params = {
+            "opportunity": "jobs",
+            "oppstatus": status,
+            "page": 1,
+            "size": jobs_per_page
+        }
+        
+        headers["Referer"] = f"https://unstop.com/api/public/opportunity/search-result?opportunity=jobs&oppstatus={status}"
+        jobs_scraped = 0
+
+        while jobs_scraped < max_jobs_per_status:
+            print(f"Scraping page {search_params['page']} for status='{status}'...")
+            data = extract_page(base_url, search_params)
+            
+            if data and "data" in data and "data" in data["data"]:
+                jobs = data["data"]["data"]
+                if not jobs:
+                    print(f"No more jobs found for status='{status}' on page {search_params['page']}.")
+                    break
+                
+                for job in jobs:
+                    locations = job.get("jobDetail", {}).get("locations", [])
+                    location_str = ", ".join(locations) if isinstance(locations, list) else "N/A"
+
+                    applied = job.get("registerCount", "N/A")
+                    impressions = job.get("viewsCount", "N/A")
+
+                    filters = job.get("filters", [])
+                    eligibility_list = [filter_item.get("name", "N/A") for filter_item in filters]
+                    eligibility = ", ".join(eligibility_list) if eligibility_list else "N/A"
+
+                    regn_requirements = job.get("regnRequirements", {})
+                    remaining_days_array = regn_requirements.get("remainingDaysArray", {})
+                    duration = remaining_days_array.get("durations", 0)
+                    text = remaining_days_array.get("text", "")
+                    start_date = job.get("start_date", "N/A")
+
+                    if start_date != "N/A":
+                        application_deadline = calculate_deadline(duration, text, start_date)
+                    else:
+                        application_deadline = "N/A"
+
+                    job_entry = {
+                        "Position": job.get("title", "N/A"),
+                        "Company": job.get("organisation", {}).get("name", "N/A"),
+                        "Location": location_str,
+                        "Link": f"https://unstop.com/{job.get('public_url', '')}",
+                        "Uploaded On": start_date,
+                        "Opportunity Type": job.get("type", "N/A"),
+                        "Status": status,
+                        "Applied": applied,
+                        "Application Deadline": application_deadline,
+                        "Impressions": impressions,
+                        "Eligibility": eligibility
+                    }
+
+                    all_jobs.append(job_entry)
+                    jobs_scraped += 1
+
+                    if jobs_scraped >= max_jobs_per_status:
+                        break
+            
+                print(f"Scraped {len(jobs)} jobs from page {search_params['page']}. Total: {jobs_scraped}")
+                search_params["page"] += 1
+                time.sleep(1)
+            else:
+                print("Invalid response structure or failed to retrieve data.")
+                break
+
+        print(f"Completed scraping {jobs_scraped} jobs for status='{status}'.")
+
+    print(f"\nTotal jobs scraped across all statuses: {len(all_jobs)}")
+
+    df = pd.DataFrame(all_jobs)
+    csv_filename = 'output/scraped_jobs.csv'
+    os.makedirs('output', exist_ok=True)
+    df.to_csv(csv_filename, index=False, encoding='utf-8')
+    print(f"Data saved to '{csv_filename}'")
+
+    return df
+
+if __name__ == "__main__":
+    scrape_jobs()

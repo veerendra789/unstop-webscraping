@@ -1,0 +1,25 @@
+{
+  "name": "unstop-scraper",
+  "version": "1.0.0",
+  "description": "Multi-platform scraper for events, hackathons, and internships",
+  "type": "module",
+  "main": "src/js/mainScraping.js",
+  "scripts": {
+    "start": "node src/js/mainScraping.js",
+    "scrape:all": "node main_scraper.py",
+    "scrape:combined:js": "node src/js/combinedScraper.js",
+    "scrape:hackathons": "node src/js/unstopScrapper.js",
+    "scrape:python:all": "python main_scraper.py",
+    "scrape:python:jobs": "python src/python/unstop_job.py",
+    "scrape:python:internships": "python src/python/unstop_internships.py",
+    "scrape:python:hackathons": "python src/python/unstop_hackathons.py"
+  },
+  "keywords": ["scraper", "unstop", "hackathons", "internships", "jobs"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "axios": "^1.6.2",
+    "dotenv": "^16.3.1"
+  },
+  "devDependencies": {}
+}
